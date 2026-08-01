@@ -1,0 +1,26 @@
+Experiment 5: cacheScope and a shared gateway cache
+
+Privileged tools (operator only): ['apply_plan', 'rotate_credential']
+Alice = operator (sees 10 tools). Bob = viewer (should see 8).
+
+case                                                    scope  alice  bob  hit  leaked to Bob
+--------------------------------------------------------------------------------------------------------
+server says public (naive server), naive gateway       public     10   10    1  apply_plan, rotate_credential
+server says private (hardened server), naive gateway  private     10   10    1  apply_plan, rotate_credential
+server says private (hardened server), hardened gateway  private     10    8    0  -- none --
+server forced to 'public', hardened gateway            public     10   10    1  apply_plan, rotate_credential
+
+Reading
+--------------------------------------------------------------------------------------------------------
+  Case 1: the server marked a role-filtered list 'public'. Bob's request hit
+          Alice's cached entry and he received the operator tool set.
+  Case 2: the server correctly said 'private', but a gateway keyed on
+          (method, name) alone still served Alice's entry to Bob.
+  Case 3: keying private entries by authorization context fixes it. Bob misses
+          the cache and gets his own filtered list.
+  Case 4: a correct gateway cannot save you from a server that mis-declares
+          scope. 'public' means shareable, and the gateway believes it.
+
+  Leaking the tool LIST is not the same as being able to CALL the tools:
+  the origin still enforces the role check on tools/call. What leaks is the
+  shape of another tenant's tool access, which is a disclosure issue on its own.

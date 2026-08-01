@@ -1,0 +1,34 @@
+Experiment 7: metadata integrity in a real two-call handle pattern
+(create -> commit, modeled on a production MCP server; names generalised)
+
+attack                                              bare base64 JSON (a common real-world default) HMAC + principal + expiry (hardened)
+-------------------------------------------------------------------------------------------------------------------------------------
+human-in-the-loop can read metadata                                                            YES                              YES
+honest round trip                                                                 COMMITTED (full)                 COMMITTED (full)
+replay after commit                                                               COMMITTED (full)                 COMMITTED (full)
+bob's metadata committed by a different caller                                  COMMITTED (simple)           REJECTED (cross-owner)
+approval_level downgraded full->simple in transit                               COMMITTED (simple)                 COMMITTED (full)
+metadata fabricated client-side, no create call                                 COMMITTED (simple)      REJECTED (bad mac encoding)
+
+Reading
+-------------------------------------------------------------------------------------------------------------------------------------
+  This is exp6's finding again, but the blob is not a spec-defined
+  requestState -- it is an ordinary tool-argument round trip an
+  application invented on its own. Nothing in the wire protocol
+  requires it to be protected, so whether it is protected is a plain
+  server-design choice, made or missed independently of anything MRTR
+  requires.
+  The naive column commits a production change through an approval_level
+  downgraded to 'simple' after the blob was edited in transit -- the same
+  approval-downgrade class of mistake a real tool's own docstring already
+  warns a MODEL might cause by guessing wrong. Here nothing guessed: the
+  value was changed after a human approved a different one.
+  The hardened column is the same primitive exp6 uses (HMAC + owner +
+  expiry) applied to an app-level blob instead of a protocol field --
+  proof the mitigation is not specific to MRTR.
+
+  Note 'replay after commit' succeeds in both columns: signing the blob
+  proves who minted it and that it was not altered, not that it was
+  already used. A second, independent control (an idempotency key or an
+  already-committed check keyed on the change) is needed for that, the
+  same way apply_plan's own store tracks 'applied' in exp6.

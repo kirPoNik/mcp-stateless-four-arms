@@ -1,0 +1,27 @@
+Experiment 6: requestState integrity
+
+attack                                    bare base64 JSON (VIOLATES req 4) HMAC + principal + expiry (meets req 4-5)
+------------------------------------------------------------------------------------------------------------
+client can read the contents                                            YES                              YES
+honest replay (same call)                                           APPLIED                          APPLIED
+replay after success                                        already_applied                  already_applied
+state from plan A used on plan B                              cross-request                    cross-request
+mutated blob repointed at another plan                              APPLIED                    cross-request
+blob fabricated client-side                                         APPLIED                    bad signature
+
+Reading
+------------------------------------------------------------------------------------------------------------
+  Left column: requestState is bare base64 JSON. The client can read it, edit
+  it, and fabricate it from nothing. A destructive apply_plan runs on a plan
+  the caller never confirmed, by repointing a blob at another handle. Since
+  this requestState gates a destructive action, that is a violation of MRTR
+  requirement 4, not a permitted shortcut.
+  Right column: HMAC over the payload, plus the authenticated principal, an
+  expiry, and the originating plan id -- the three things requirement 5 asks
+  for. Mutation and fabrication both fail.
+  'Opaque' constrains who should PARSE it. Requirement 4 is what makes it
+  safe. Implementing the first and skipping the second is the trap.
+
+  Note both columns leave the blob READABLE. Requirement 4 asks for integrity,
+  not confidentiality. AEAD gives you both; a bare HMAC gives you integrity
+  only. If the state contains anything sensitive, encrypt it too.

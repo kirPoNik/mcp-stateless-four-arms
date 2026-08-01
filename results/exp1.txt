@@ -1,0 +1,22 @@
+Experiment 1: routing cost, gateway variants
+
+  payload  body KB  |          time-to-route us |          e2e p50 us |          e2e p99 us | must buffer
+                    |        body  header ratio |     body   header |     body   header | to route
+--------------------------------------------------------------------------------------------------------------------
+        0      0.3  |        9.60   2.772    3x |     2442     2591 |     9665     4833 |    0.3 KB / 0 KB
+      200      0.5  |        9.06   2.868    3x |     2472     2588 |     5130     4550 |    0.5 KB / 0 KB
+     2000      2.3  |       11.79   2.560    5x |     2364     2416 |     5433     4841 |    2.3 KB / 0 KB
+    20000     19.9  |       36.73   2.595   14x |     2822     2619 |     5218     4775 |   19.9 KB / 0 KB
+   200000    195.6  |      282.47   2.740  103x |     4975     4801 |    12957     8249 |  195.6 KB / 0 KB
+
+Honest reading:
+  Time to routing decision: 9.6 us -> 2.772 us at 0B args; 282 us -> 2.740 us at 200000B.
+  End to end at 0B: p50 2442 us vs 2591 us = -149 us. On a real network path this is noise.
+  End to end at 200000B: p50 4975 us vs 4801 us = +174 us.
+  Header routing buffers 0 bytes to make a decision. Body routing buffers the whole POST.
+
+Base64 sentinel check (a gateway that does NOT decode Mcp-Name):
+  tool name        : 'tool/with unicode 世界'
+  Mcp-Name on wire : =?base64?dG9vbC93aXRoIHVuaWNvZGUg5LiW55WM?=
+  naive match      : MISS -> policy silently skipped
+  decoded match    : HIT

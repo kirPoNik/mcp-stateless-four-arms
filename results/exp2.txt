@@ -1,0 +1,22 @@
+Experiment 2: tools/list cache at the gateway
+
+Workload: 60 turns, 1 tools/list + 5 tools/call per turn, 25 ms between turns
+Wall-clock span of the run: ~1.5 s
+
+scenario                              client lists  origin lists  hit rate  origin cut
+--------------------------------------------------------------------------------------
+no cache (2025-11-25 equivalent)                60            60      0.0%        0.0%
+ttlMs=100                                       60            20     66.7%       66.7%
+ttlMs=500                                       60             6     90.0%       90.0%
+ttlMs=2000                                      60             2     96.7%       96.7%
+ttlMs=300000                                    60             1     98.3%       98.3%
+
+Multi-client sharing (the part a per-client cache cannot do):
+scenario                              client lists  origin lists  hit rate  origin cut
+--------------------------------------------------------------------------------------
+ttlMs=300000, 1 clients                         60             1     98.3%       98.3%
+ttlMs=300000, 4 clients                        240             1     99.6%       99.6%
+ttlMs=300000, 16 clients                       960             1     99.9%       99.9%
+
+Note: ttlMs=0 means immediately stale, which is also what clients MUST
+assume when the field is absent. That is the pre-2026-07-28 behaviour.

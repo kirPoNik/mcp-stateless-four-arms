@@ -1,0 +1,32 @@
+Experiment 4: is header-based policy trustworthy?
+Gateway throttles one expensive tool by Mcp-Name. Origin validates headers.
+
+NAIVE GATEWAY  routes on headers, does not check protocol version
+--------------------------------------------------------------------------
+  bucket for 'fetch_metrics': capacity 2, no refill
+  honest calls allowed through          : 2 / 6   (expected 2)
+  header lie -- reached the tool         : 0 / 6
+  header lie -- rejected with -32020     : 6 / 6
+  version downgrade -- EXECUTED the tool : 6 / 6
+  version downgrade -- rejected          : 0 / 6
+  gateway rate_limited counter           : 4
+  gateway rejected_version counter       : 0
+
+HARDENED GATEWAY  rejects any version that does not guarantee validation
+--------------------------------------------------------------------------
+  bucket for 'fetch_metrics': capacity 2, no refill
+  honest calls allowed through          : 2 / 6   (expected 2)
+  header lie -- reached the tool         : 0 / 6
+  header lie -- rejected with -32020     : 6 / 6
+  version downgrade -- EXECUTED the tool : 0 / 6   [no session issued]
+  version downgrade -- rejected          : 0 / 6
+  gateway rate_limited counter           : 4
+  gateway rejected_version counter       : 1
+
+Result
+--------------------------------------------------------------------------
+  Lying in the header is useless: the origin catches it (6/6 rejected with -32020).
+  Declaring an older protocol version got 6/6 calls to the throttled tool past a naive gateway,
+  versus 0/6 past a hardened one. The rate limit was bypassed without forging anything:
+  the attacker simply claimed to be an older client, and older clients were
+  never subject to header/body validation.

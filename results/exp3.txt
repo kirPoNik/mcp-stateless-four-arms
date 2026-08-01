@@ -1,0 +1,36 @@
+Experiment 3: instance independence -- one instance dies mid-workflow
+Workflow: create_plan -> add_change -> validate_plan -> apply_plan
+The kill lands after step 2, before validate_plan.
+
+ARM 1  sessioned 2025-11-25, sticky routing
+------------------------------------------------------------------------------
+  initialize       200  session 408121f4
+  create_plan      200  Plan created for prod-eu-west-1.
+  add_change       200  Change added. Plan has 1 change(s).
+  -- kill               origin-1 (holds the session)
+  validate_plan    EXC  TimeoutError
+  apply_plan       EXC  TimeoutError
+
+ARM 2  stateless 2026-07-28, client-managed handle
+------------------------------------------------------------------------------
+  create_plan      200  Plan created for prod-eu-west-1.
+  add_change       200  Change added. Plan has 1 change(s).
+  -- kill               origin-1 (round-robin member)
+  validate_plan    200  Plan valid. 1 change(s) ready.
+  apply_plan       200  Applied to prod-eu-west-1.
+
+ARM 3  stateless 2026-07-28, model-threaded handle
+------------------------------------------------------------------------------
+  create_plan      200  Plan created for prod-eu-west-1.
+  add_change       200  Change added. Plan has 1 change(s).
+  -- kill               origin-1 (round-robin member)
+  validate_plan    200  Plan valid. 1 change(s) ready.
+  apply_plan       200  Applied to prod-eu-west-1.
+
+ARM 4  stateless 2026-07-28, model-threaded handle, hardened
+------------------------------------------------------------------------------
+  create_plan      200  Plan created for prod-eu-west-1.
+  add_change       200  Change added. Plan has 1 change(s).
+  -- kill               origin-1 (round-robin member)
+  validate_plan    200  Plan valid. 1 change(s) ready.
+  apply_plan       200  Applied to prod-eu-west-1.

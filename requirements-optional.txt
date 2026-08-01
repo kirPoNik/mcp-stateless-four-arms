@@ -1,0 +1,8 @@
+# The deterministic experiments in experiments/ need NOTHING beyond Python 3.11+.
+# These are only for the two optional layers.
+
+# sdk_checks/check_beta.py -- exact pin required; unpinned installs stay on v1.x
+mcp[cli]==2.0.0b1
+
+# reliability/harness.py
+anthropic>=0.40.0
