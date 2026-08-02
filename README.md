@@ -93,11 +93,18 @@ is a repo conclusion to re-check before you cite it.
 **`reliability/harness.py`** — the only part that costs money. Handle-threading
 error rates for arm 3 against arm 2 as a control, across five conditions. Start
 with `--n 25 --conditions baseline,two_concurrent` before paying for the full
-matrix. See [COST.md](COST.md).
+matrix. See [COST.md](COST.md). Two backends, pick whichever you have a key
+for -- both run the identical condition/arm/classification logic, so results
+are comparable across backends.
 
 ```bash
+# Anthropic (default)
 export ANTHROPIC_API_KEY=...
 python3 -m reliability.harness --n 25 --conditions baseline,two_concurrent
+
+# Gemini
+export GEMINI_API_KEY=...
+python3 -m reliability.harness --backend gemini --n 25 --conditions baseline,two_concurrent
 ```
 
 ## Layout

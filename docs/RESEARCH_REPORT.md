@@ -44,7 +44,7 @@ routing, cache keying, token buckets, and HMAC are known words.
 2. A shared `tools/list` cache is a large win → **true, and larger than the routing win.**
 3. Any request can land on any instance → **true, demonstrated in ~30 lines.**
 4. Mirrored headers are trustworthy because servers must validate them → **false without version pinning.**
-5. Model-visible handles are the price of statelessness → **false; arm 2 exists.**
+5. Model-visible handles are the price of statelessness → **false; arm 2 exists** — though §4.9 finds arm 2 is not a drop-in substitute either: it needs its own schema-level fix once tested against a real model.
 
 ---
 
@@ -366,7 +366,7 @@ base64 JSON one paragraph before requirement 4 takes it away for anything that
 gates authorization or business logic, and an implementer skimming for the
 encoding answer will stop at 3.
 
-### 4.7 The reliability arms — built, not run
+### 4.7 The reliability arms — pilot run, full matrix still open
 
 `reliability/harness.py` is complete and runnable, comparing arm 3
 (model-threaded) against arm 2 (client-managed, error rate zero by construction —
@@ -375,7 +375,15 @@ workflows, distractor handles, similar identifiers, long conversation with
 compaction. Error classes: omitted, hallucinated, stale, cross-workflow,
 malformed, silently-accepted-foreign. Wilson intervals, CSV output.
 
-**I have not run it.** No network in my environment, and it needs a real model.
+**Update:** the n=25 pilot on `baseline` and `two_concurrent` has now been run,
+against a Gemini backend added to the harness (`--backend gemini`; the
+original Anthropic path is untested against a real model so far). See §4.9
+for the result — arm 3 came back clean, arm 2 did not, for a reason the
+deterministic experiments never modeled. The remaining three conditions
+(distractors, similar_ids, long_compaction) and the full-scale matrix are
+still open, along with cross-checking against the Anthropic backend to see
+whether §4.9's finding generalizes across model families.
+
 Deliberate scope decision: arms 1 and 4 do not need the model. Arm 1 hides the
 handle in the session, so its handle error rate is zero by construction, same as
 arm 2. Arm 4 changes the server, not the model, so its effect appears as a shift
@@ -456,6 +464,80 @@ the current transport doesn't actually provide). Both halves come from
 reading the same codebase; neither required speculation, and neither is
 reproduced verbatim here since the underlying deployment is a specific
 production system, not this repo's own material.
+
+### 4.9 Arm 2's hidden cost: a required field the model can't fill
+
+Section 4.7 flagged the reliability harness as "built, not run." It has now
+been run — an n=25 pilot (baseline + two_concurrent, arms 3 and 2) against
+Gemini 3.6 Flash via a second backend added to `reliability/harness.py`
+(`--backend gemini`). The Anthropic backend remains unrun; this finding is
+verified against one model family so far, not shown to generalize yet.
+
+| arm | condition | handle-error rate | workflows completed |
+|---|---|---|---|
+| 3 (model-threaded) | baseline | 0/100 (0%) | 25/25 (100%) |
+| 3 (model-threaded) | two_concurrent | 0/200 (0%) | 25/25 (100%) |
+| 2 (client-managed) | baseline | 0/40 (0%, by construction) | **0/25 (0%)** |
+| 2 (client-managed) | two_concurrent | 0/52 (0%, by construction) | **0/24 (0%)** |
+
+Arm 3 is clean: zero handle errors, every workflow completed. That is
+straightforwardly good news for the maintainers' recommended pattern, at
+least for a short, linear workflow with one competent model.
+
+Arm 2 — this repo's own recommended default, the "infra win without the
+reasoning cost" — completed **zero** workflows. Not a handle-integrity
+failure: `classify()` returns `None` unconditionally in client-managed mode,
+so the error rate is zero exactly as designed. The failure is earlier and
+different in kind. Traced directly against the model's own output:
+
+> "The tool `create_plan` was called for the `prod-eu-west-1` environment,
+> but it did not return a `plan_id` in its response. Per system
+> instructions, I must never invent, guess, or reconstruct a `plan_id`.
+> Since no `plan_id` was provided by `create_plan`, I am unable to proceed
+> with adding changes (`add_change`), validating the plan (`validate_plan`),
+> or applying the plan (`apply_plan`)."
+
+The mechanism: `add_change`, `validate_plan`, and `apply_plan`'s tool
+schemas all declare `plan_id` as a **required** argument (`common/origin.py`,
+e.g. line 53: `["plan_id", "resource", "action"]`), with a description that
+invites the model to look for it ("Plan handle from create_plan"). Arm 2's
+whole design is to hide that value from the model — `common/client.py`
+strips `plan_id` out of what `create_plan`'s result shows the caller. The
+harness's system prompt separately instructs the model never to invent or
+guess a handle — sound, hallucination-preventing advice on its own. Put
+together: a well-behaved model that follows that instruction correctly
+notices a required field it has no value for, and — as instructed — refuses
+to guess. It stops the workflow rather than call the tool at all. Average
+tool calls per run confirm this isn't noise: arm 3 averaged exactly 4.0
+calls/run (the full create→add→validate→apply chain); arm 2 averaged
+1.6–2.2, consistent with stopping right after `create_plan`.
+
+**This complicates the article's central recommendation, and the article
+should say so rather than smooth over it.** The thesis — take the
+infrastructure win, keep the handle off the model — is still structurally
+correct at the transport level (exp3 proves instance independence either
+way). But *this specific implementation* of "keep it off the model" assumed
+the model would simply omit a field it can't see. A model that instead
+correctly flags a required-argument violation breaks the workflow outright,
+and the more careful the model is about not hallucinating, the more reliably
+it breaks. The fix is a tool-schema decision, not a transport one: either the
+client-injected field should be **absent from the model-visible schema
+entirely** (not merely omittable — a conforming client validates against the
+declared schema, so a field the client always overwrites shouldn't appear in
+what the model is asked to fill in), or the tool description must state
+explicitly that the field may be omitted and will be supplied by the client.
+Neither is what this repo's reference schema does today.
+
+**What this does not do:** it does not rehabilitate arm 3 as risk-free — the
+reliability harness's whole purpose is measuring handle-threading error
+rates under adversarial conditions (distractors, similar ids, long
+compaction) this pilot did not yet run. Arm 3 scoring 0% on two easy
+conditions with a capable model is a floor, not the full picture. It also
+does not mean arm 2 is wrong — it means arm 2 requires one more piece of
+implementation care than "hide the field" alone, which is itself a useful,
+concrete addition to the migration guidance this project produces.
+
+Raw output: `results/reliability_gemini.csv`.
 
 ---
 

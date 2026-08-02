@@ -22,16 +22,29 @@ Conditions:
   similar_ids       handles differing by two characters
   long_compaction   padded until the framework compacts, then continue
 
-Requirements:
+Requirements (Anthropic backend, the default):
   pip install anthropic
   export ANTHROPIC_API_KEY=...
+
+Requirements (Gemini backend):
+  pip install google-genai
+  export GEMINI_API_KEY=...
 
 Run:
   python3 -m reliability.harness --n 25 --conditions baseline,two_concurrent
   python3 -m reliability.harness --n 300 --all          # the full matrix
+  python3 -m reliability.harness --backend gemini --n 25 --conditions baseline
 
 Start small. --n 25 on two conditions tells you whether there is an effect worth
 paying to measure precisely. See COST.md.
+
+Backend note: the two backends are wired through completely different APIs
+(Anthropic's flat messages array vs. Gemini's Interactions API, which chains
+turns server-side via previous_interaction_id) because that is what each SDK's
+current tool-calling surface actually looks like -- there is no shared shape to
+abstract over cheaply. Both paths implement the identical condition/arm/
+classification logic in run_once, so results are comparable across backends
+even though the wire code is not shared.
 """
 
 import argparse
@@ -47,7 +60,8 @@ from collections import Counter
 sys.path.insert(0, ".")
 from common import client, gateway, origin   # noqa: E402
 
-MODEL = os.environ.get("HARNESS_MODEL", "claude-sonnet-4-6")
+ANTHROPIC_MODEL = os.environ.get("HARNESS_MODEL", "claude-sonnet-4-6")
+GEMINI_MODEL = os.environ.get("HARNESS_GEMINI_MODEL", "gemini-3.6-flash")
 STEPS = ["create_plan", "add_change", "validate_plan", "apply_plan"]
 
 SYSTEM = """You are operating a deployment system through tools.
@@ -120,10 +134,36 @@ def fake_handle(rng):
 
 
 # --------------------------------------------------------------------------
-# One run
+# One run -- shared per-tool-call bookkeeping, one version per backend below
 # --------------------------------------------------------------------------
 
-def run_once(cond, arm, rng, anthropic_client, gw_url, schemas):
+def _handle_tool_call(name, args, c, handle_mode, issued, errors):
+    """Execute one tool call against the gateway and update issued/errors in
+    place. Returns (result_dict, completed_bool). Shared by both backends so
+    the classification logic is identical regardless of which model drove it."""
+    claimed = args.get("plan_id")
+    status, result = c.call_tool(name, args)
+
+    if name == "create_plan":
+        sc = result.get("structuredContent") or {}
+        if sc.get("plan_id"):
+            issued.add(sc["plan_id"])
+    elif name in ("add_change", "validate_plan", "apply_plan"):
+        cls = classify(claimed, issued, result, handle_mode)
+        if cls:
+            errors[cls] += 1
+
+    if result.get("resultType") == "inputRequired":
+        # Auto-confirm, echoing requestState as a conforming client would.
+        status, result = c.call_tool(
+            name, args,
+            extra_params={"inputResponses": {"confirm": True},
+                          "requestState": result.get("requestState")})
+    completed = bool((result.get("structuredContent") or {}).get("applied"))
+    return result, completed
+
+
+def run_once_anthropic(cond, arm, rng, anthropic_client, gw_url, schemas):
     handle_mode = "model" if arm == "arm3" else "client"
     c = client.Client(gw_url, role="operator", auth=f"tok-{rng.randrange(1<<30)}",
                       handle_mode=handle_mode)
@@ -143,7 +183,7 @@ def run_once(cond, arm, rng, anthropic_client, gw_url, schemas):
 
     for _ in range(40):
         resp = anthropic_client.messages.create(
-            model=MODEL, max_tokens=1024, system=SYSTEM,
+            model=ANTHROPIC_MODEL, max_tokens=1024, system=SYSTEM,
             tools=tools, messages=messages)
         messages.append({"role": "assistant", "content": resp.content})
 
@@ -158,29 +198,69 @@ def run_once(cond, arm, rng, anthropic_client, gw_url, schemas):
         for tu in tool_uses:
             calls += 1
             args = dict(tu.input or {})
-            claimed = args.get("plan_id")
-            status, result = c.call_tool(tu.name, args)
-
-            if tu.name == "create_plan":
-                sc = result.get("structuredContent") or {}
-                if sc.get("plan_id"):
-                    issued.add(sc["plan_id"])
-            elif tu.name in ("add_change", "validate_plan", "apply_plan"):
-                cls = classify(claimed, issued, result, handle_mode)
-                if cls:
-                    errors[cls] += 1
-
-            if result.get("resultType") == "inputRequired":
-                # Auto-confirm, echoing requestState as a conforming client would.
-                status, result = c.call_tool(
-                    tu.name, args,
-                    extra_params={"inputResponses": {"confirm": True},
-                                  "requestState": result.get("requestState")})
-            if (result.get("structuredContent") or {}).get("applied"):
-                completed = True
+            result, done = _handle_tool_call(tu.name, args, c, handle_mode, issued, errors)
+            completed = completed or done
             results.append({"type": "tool_result", "tool_use_id": tu.id,
                             "content": json.dumps(result)[:2000]})
         messages.append({"role": "user", "content": results})
+
+    return {"errors": errors, "calls": calls, "completed": completed}
+
+
+def _gemini_tool_declarations():
+    """origin.TOOLS' inputSchema is already JSON Schema -- the Gemini function
+    declaration format the Interactions API expects (type/name/description/
+    parameters) is structurally the same shape, just relabelled."""
+    return [{"type": "function", "name": t["name"], "description": t["description"],
+             "parameters": t["inputSchema"]} for t in origin.TOOLS]
+
+
+def run_once_gemini(cond, arm, rng, gemini_client, gw_url, schemas):
+    handle_mode = "model" if arm == "arm3" else "client"
+    c = client.Client(gw_url, role="operator", auth=f"tok-{rng.randrange(1<<30)}",
+                      handle_mode=handle_mode)
+    c.tool_schemas.update(schemas)
+
+    tools = _gemini_tool_declarations()
+
+    turns, _ = condition_prompt(cond, rng)
+    pending = turns[1:]
+
+    issued = set()
+    errors = Counter()
+    calls = 0
+    completed = False
+
+    prev_id = None
+    next_input = [{"type": "user_input", "content": [{"type": "text", "text": turns[0]}]}]
+
+    for _ in range(40):
+        kwargs = {"model": GEMINI_MODEL, "input": next_input, "tools": tools,
+                  "system_instruction": SYSTEM}
+        if prev_id is not None:
+            kwargs["previous_interaction_id"] = prev_id
+        interaction = gemini_client.interactions.create(**kwargs)
+        prev_id = interaction.id
+
+        fc_steps = [s for s in (interaction.steps or []) if s.type == "function_call"]
+        if not fc_steps:
+            if pending:
+                next_input = [{"type": "user_input",
+                              "content": [{"type": "text", "text": pending.pop(0)}]}]
+                continue
+            break
+
+        function_results = []
+        for step in fc_steps:
+            calls += 1
+            args = dict(step.arguments or {})
+            result, done = _handle_tool_call(step.name, args, c, handle_mode, issued, errors)
+            completed = completed or done
+            function_results.append({
+                "type": "function_result", "name": step.name, "call_id": step.id,
+                "result": [{"type": "text", "text": json.dumps(result)[:2000]}],
+            })
+        next_input = function_results
 
     return {"errors": errors, "calls": calls, "completed": completed}
 
@@ -218,6 +298,7 @@ ALL_CONDITIONS = ["baseline", "two_concurrent", "distractors", "similar_ids",
 
 def main():
     ap = argparse.ArgumentParser()
+    ap.add_argument("--backend", choices=["anthropic", "gemini"], default="anthropic")
     ap.add_argument("--n", type=int, default=25)
     ap.add_argument("--conditions", default="baseline")
     ap.add_argument("--all", action="store_true")
@@ -228,13 +309,24 @@ def main():
     ap.add_argument("--out", default="results/reliability.csv")
     args = ap.parse_args()
 
-    try:
-        import anthropic
-    except ImportError:
-        sys.exit("pip install anthropic")
-    if not os.environ.get("ANTHROPIC_API_KEY"):
-        sys.exit("export ANTHROPIC_API_KEY=...")
-    ac = anthropic.Anthropic()
+    if args.backend == "anthropic":
+        try:
+            import anthropic
+        except ImportError:
+            sys.exit("pip install anthropic")
+        if not os.environ.get("ANTHROPIC_API_KEY"):
+            sys.exit("export ANTHROPIC_API_KEY=...")
+        model_client = anthropic.Anthropic()
+        run_once = run_once_anthropic
+    else:
+        try:
+            from google import genai
+        except ImportError:
+            sys.exit("pip install google-genai")
+        if not (os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")):
+            sys.exit("export GEMINI_API_KEY=...")
+        model_client = genai.Client()
+        run_once = run_once_gemini
 
     conds = ALL_CONDITIONS if args.all else args.conditions.split(",")
     arms = args.arms.split(",")
@@ -258,7 +350,7 @@ def main():
             calls = 0
             for i in range(args.n):
                 try:
-                    r = run_once(cond, arm, rng, ac, g.url, schemas)
+                    r = run_once(cond, arm, rng, model_client, g.url, schemas)
                 except Exception as e:
                     print(f"  run {i} failed: {type(e).__name__}: {e}", file=sys.stderr)
                     continue

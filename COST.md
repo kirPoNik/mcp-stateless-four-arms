@@ -18,6 +18,12 @@ workflow with 10 tool definitions in the prompt, roughly 12k input tokens and
 500 output tokens across four turns, because the prompt is re-sent each turn and
 grows as tool results accumulate.
 
+The token shape above was measured on the Anthropic backend (flat messages
+array, full history resent per turn). The Gemini backend (`--backend gemini`)
+chains turns server-side via `previous_interaction_id` instead of resending
+history, so its actual token/cost profile per turn is likely lower, but has
+not been measured — re-measure before citing a Gemini-specific cost figure.
+
 Per condition per arm, input tokens scale as `n x ~12k`, except
 `long_compaction`, which pads to force compaction and costs roughly 10x that.
 

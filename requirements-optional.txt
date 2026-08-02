@@ -4,5 +4,6 @@
 # sdk_checks/check_beta.py -- exact pin required; unpinned installs stay on v1.x
 mcp[cli]==2.0.0b1
 
-# reliability/harness.py
-anthropic>=0.40.0
+# reliability/harness.py -- pick the backend you have a key for
+anthropic>=0.40.0        # --backend anthropic (default)
+google-genai>=1.0.0      # --backend gemini
