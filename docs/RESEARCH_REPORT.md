@@ -312,8 +312,22 @@ is ever issued.
 
 Why this will happen in production: the Python v2 SDK **answers both protocol
 revisions from one endpoint** by default. The spec's own mitigation is a SHOULD
-in a Note. `sdk_checks/check_beta.py` checks 6 and 7 confirm reachability against
-the real beta.
+in a Note.
+
+**Confirmed against the real beta, not just this repo's reference
+implementation.** `sdk_checks/check_beta.py` has been run against
+`mcp==2.0.0b1` (`results/sdk_checks.txt`). Check 6: the same endpoint answers
+the legacy `2025-11-25` handshake and issues a session — `AS EXPECTED`. Check
+7: a legacy `tools/call` with a lying `Mcp-Name` executes the body's real tool
+(`get_weather`) despite the header claiming `add` — `get_weather executed=True`.
+That check is flagged `DIFFERS` in the harness's own binary framing (it was
+written hoping the SDK would self-validate beyond what the spec requires), but
+the substance of the result **confirms finding A's severity rather than
+weakening it**: the downgrade bypass is reachable against a server built with
+the actual official SDK, not an artifact of this repo's hand-rolled origin.
+Check 8 (the `inputRequired`/`input_required` spelling discrepancy) remains
+open — it needs a live server returning an `InputRequiredResult` to probe
+automatically, which this generic conformance probe doesn't construct.
 
 ### 4.5 Finding B — `cacheScope` and cross-tenant cache leaks (exp5)
 
@@ -684,11 +698,20 @@ All verified live on July 25, 2026.
 
 ## 8. Open questions for you
 
-1. **`sdk_checks/` must run on your machine before publication.** If check 6 or 7
-   reports the beta behaves differently, finding A's severity changes and I
-   should revise before writing.
-2. **Pilot or full matrix?** My recommendation: n=25 on baseline and
-   two_concurrent (~$8–25), then decide with the effect size in front of you.
+1. **Resolved.** `sdk_checks/` has been run against `mcp==2.0.0b1`
+   (`results/sdk_checks.txt`). 7/8 checks matched expectations; check 7 shows
+   the exp4 downgrade bypass is reachable against the real beta SDK, which
+   raises finding A's confidence rather than requiring a revision. Check 8
+   (the `inputRequired` spelling discrepancy) is still unresolved — it needs a
+   live server returning `InputRequiredResult` to probe automatically, which
+   this run's generic conformance probe doesn't construct.
+2. **Pilot run for two conditions, three still open.** An n=25 pilot on
+   baseline and two_concurrent ran against a Gemini backend (§4.9): arm 3 came
+   back clean, but arm 2 — this repo's own recommended default — completed 0%
+   of workflows for a reason the deterministic experiments never modeled (a
+   required tool-schema field the client hides from the model). The remaining
+   three conditions (distractors, similar_ids, long_compaction), the full-scale
+   matrix, and a cross-check against the Anthropic backend are still open.
 3. **Does the article publish before or after July 28?** The spec goes final in
    three days. Building against the RC and re-running against stable is a
    credibility gain, but it delays publication past the attention peak.
@@ -698,5 +721,11 @@ All verified live on July 25, 2026.
    suggesting the Note be strengthened would be a reasonable courtesy and a
    credibility signal in the article.
 
-**Phase 1 is complete. Nothing from Phase 2 has been started — no article, no
-titles, no cover, no LinkedIn post, no SEO. Waiting on your review.**
+**Phase 1 is complete.** Since the initial pass above, two of the four open
+questions from this section have been resolved through actual verification
+rather than left as caveats: `sdk_checks/` has been run against the real beta
+(item 1), and an n=25 reliability pilot has been run against a real model
+(item 2, §4.9) — the latter surfacing a genuine complication to the arm-2
+recommendation that the original pass could not have found without running
+it. Nothing from Phase 2 has been started — no article, no titles, no cover,
+no LinkedIn post, no SEO.

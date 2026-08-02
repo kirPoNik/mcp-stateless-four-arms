@@ -1,0 +1,23 @@
+mcp package version: unknown
+probing http://127.0.0.1:8931/mcp
+
+[AS EXPECTED] 1. mismatched Mcp-Name is rejected with -32020
+              HTTP 400, error code -32020
+[AS EXPECTED] 2. missing Mcp-Method is rejected
+              HTTP 400, error code -32020
+[AS EXPECTED] 3. MCP-Protocol-Version disagreeing with _meta is rejected
+              HTTP 400, error code -32020
+[AS EXPECTED] 4. tools/list carries ttlMs and cacheScope
+              ttlMs=0 cacheScope='private'
+[AS EXPECTED] 5. tools/list ordering is stable across calls
+              first order ['get_weather', 'add', 'echo'], stable=True
+[AS EXPECTED] 6. the same endpoint still answers the legacy initialize handshake
+              HTTP 200, session id issued. If served, the exp4 downgrade path is reachable on this SDK.
+[    DIFFERS] 7. legacy tools/call with a lying Mcp-Name (the exp4 attack)
+              HTTP 200, get_weather executed=True. executed=True means the mirrored header was NOT validated in the legacy path -- pin the version at your gateway.
+[        N/A] 8. resultType spelling for InputRequiredResult
+              announcement says "inputRequired", spec page says "input_required" -- check what your SDK emits and which one its client accepts. Needs a server that returns an InputRequiredResult to probe automatically; recorded here so it is not forgotten.
+
+7/8 checks matched expectations.
+Re-check these repo conclusions before publishing:
+  - 7. legacy tools/call with a lying Mcp-Name (the exp4 attack)
